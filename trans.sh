@@ -822,6 +822,12 @@ is_in_china() {
     grep -q 1 /dev/netconf/*/is_in_china
 }
 
+# 是否使用 $cn_mirror 作为软件源
+# 用户指定了 --mirror，或者在国内
+is_use_mirror() {
+    [ -n "$mirror_custom" ] || is_in_china
+}
+
 # 有 dhcpv4 不等于有网关，例如 vultr 纯 ipv6
 # 没有 dhcpv4 不等于是静态ip，可能是没有 ip
 is_dhcpv4() {
@@ -1960,7 +1966,7 @@ install_nixos() {
     # 也可以用 export NIX_CONFIG 和 --option substituters https://mirror.nju.edu.cn/nix-channels/store
     # https://help.mirrorz.org/nix-channels/
     configure_nix_substituters() {
-        if ! is_in_china; then
+        if ! is_use_mirror; then
             return
         fi
 
@@ -2067,7 +2073,7 @@ install_nixos() {
         nix_bootloader="boot.loader.grub.device = \"/dev/$xda\";"
     fi
 
-    if is_in_china; then
+    if is_use_mirror; then
         nix_substituters="nix.settings.substituters = lib.mkForce [ \"$mirror/store\" ];"
     fi
 
@@ -2264,7 +2270,7 @@ EOF
     fi
 
     # 设置 channel
-    if is_in_china; then
+    if is_use_mirror; then
         nixos-enter --root /os -- \
             /run/current-system/sw/bin/nix-channel --add $mirror/nixos-$releasever nixos
     fi
@@ -4280,7 +4286,7 @@ EOF
             fi
         else
             # non-ELTS
-            if is_in_china; then
+            if is_use_mirror; then
                 for file in $os_dir/etc/apt/mirrors/debian.list $os_dir/etc/apt/sources.list; do
                     if [ -f "$file" ]; then
                         sed -i "s|deb\.debian\.org/debian|$deb_mirror|" "$file"
@@ -5903,7 +5909,7 @@ EOF
         echo 'GRUB_DISABLE_OS_PROBER=true' >>$os_dir/etc/default/grub
 
         # 更改源
-        if is_in_china; then
+        if is_use_mirror; then
             # 22.04 使用 /etc/apt/sources.list
             # 24.04 使用 /etc/apt/sources.list.d/ubuntu.sources
             for file in $os_dir/etc/apt/sources.list $os_dir/etc/apt/sources.list.d/ubuntu.sources; do
@@ -9325,6 +9331,13 @@ extract_env_from_cmdline
 # 用户指定的主机名/DNS/镜像（extra_hostname / extra_dns / extra_cn_mirror）
 # user_dns 单独保存，因为 trans.sh 内部有 for dns in ... 循环会覆盖 dns
 user_dns=$dns
+# 只有用户指定 --mirror 时才会传 extra_cn_mirror
+# 此时国内外都使用该镜像，否则只有国内使用默认镜像
+if [ -n "$cn_mirror" ]; then
+    mirror_custom=1
+else
+    mirror_custom=
+fi
 cn_mirror=${cn_mirror:-mirror.nju.edu.cn}
 
 # 带参数运行部分

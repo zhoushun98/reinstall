@@ -6,11 +6,13 @@
 # alpine 默认没有 bash，因此 shebang 用 sh，再 exec 切换到 bash
 
 set -eE
-confhome=https://raw.githubusercontent.com/bin456789/reinstall/main
-confhome_cn=https://cnb.cool/bin456789/reinstall/-/git/raw/main
-# confhome_cn=https://www.ghproxy.cc/https://raw.githubusercontent.com/bin456789/reinstall/main
+confhome=https://raw.githubusercontent.com/zhoushun98/reinstall/custom
+# confhome_cn=https://cnb.cool/bin456789/reinstall/-/git/raw/main
+confhome_cn=https://v4.gh-proxy.org/https://raw.githubusercontent.com/zhoushun98/reinstall/custom
 
-# 国内软件源镜像主机，可用 --mirror 覆盖
+# 软件源镜像主机，可用 --mirror 覆盖
+# 未指定 --mirror 时，只有国内使用此镜像，国外使用官方源
+# 指定 --mirror 后，国内外都使用用户指定的镜像
 cn_mirror=mirror.nju.edu.cn
 mirror_custom=
 
@@ -123,10 +125,15 @@ Usage: $reinstall_____ anolis      7|8|23
                        [--add-driver  INF_OR_DIR]  (only for iso installation)
                        [--no-auto-drivers]         (only for iso installation)
 
+                       For Linux/Windows (network):
+                       [--ip          IP/CIDR]     (IPv4 or IPv6, use static IP)
+                       [--gateway     GATEWAY]
+                       [--dns         DNS]         (comma or space separated, applies to install env and final system)
+                       [--static]                  (use current IPv4/IPv6 as static IP)
+
                        For Linux Only:
                        [--hostname    HOSTNAME]
-                       [--dns         DNS]        (comma or space separated, applies to install env and final system)
-                       [--mirror      HOST]       (china mirror host, always used, e.g. mirrors.sjtug.sjtu.edu.cn)
+                       [--mirror      HOST]        (mirror host, used both inside and outside China, e.g. mirrors.sjtug.sjtu.edu.cn)
                        [--no-cloud-kernel]         (only for Debian/Ubuntu/Alpine/openSUSE)
 
        Manual:         https://github.com/bin456789/reinstall
@@ -256,6 +263,13 @@ is_in_china() {
     [ "$_loc" = CN ]
 }
 
+# 是否使用 $cn_mirror 作为软件源
+# 用户指定了 --mirror，或者在国内
+# 注意和 is_in_china 区分：--mirror 不影响国内外的判断（DNS、confhome 等仍按实际所在地）
+is_use_mirror() {
+    [ -n "$mirror_custom" ] || is_in_china
+}
+
 is_in_windows() {
     [ "$(uname -o)" = Cygwin ] || [ "$(uname -o)" = Msys ]
 }
@@ -377,6 +391,29 @@ is_digit() {
 
 is_port_valid() {
     is_digit "$1" && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# 以下三个函数用于 --ip --gateway
+is_valid_ipv4() {
+    local IFS=. part
+    [[ "$1" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    for part in $1; do
+        [ "$part" -le 255 ] || return 1
+    done
+}
+
+# 只做简单检查
+is_valid_ipv6() {
+    [[ "$1" = *:*:* ]] && [[ "$1" =~ ^[0-9a-fA-F:]+$ ]]
+}
+
+# 192.168.1.2/24 2001:db8::2/64
+is_valid_ip_with_cidr() {
+    local addr=${1%/*}
+    local cidr=${1#*/}
+    [[ "$1" = */* ]] && is_digit "$cidr" && [ "$cidr" -ge 1 ] &&
+        { { is_valid_ipv4 "$addr" && [ "$cidr" -le 32 ]; } ||
+            { is_valid_ipv6 "$addr" && [ "$cidr" -le 128 ]; }; }
 }
 
 # RFC 1123：每段 1-63 字符，字母数字开头结尾，中间可连字符
@@ -1643,17 +1680,22 @@ setos() {
         is_virt && flavour=virt || flavour=lts
 
         # 不要用https 因为甲骨文云arm initramfs阶段不会从硬件同步时钟，导致访问https出错
-        if is_in_china; then
-            # 引导文件固定用南京：modloop 由 busybox wget 下载，UA 是 Wget，
+        if is_use_mirror; then
+            # 引导文件不跟随 --mirror：modloop 由 busybox wget 下载，UA 是 Wget，
             # 中科大等站点会以 403 拦截，且 initramfs 内无法修改 UA
-            boot_mirror=http://mirror.nju.edu.cn/alpine/v$releasever
-            # 最终系统是 alpine 时，软件源仍用用户指定镜像；镜像没有 alpine 源则回退南京
+            # 因此国内固定用南京，国外固定用官方源
+            if is_in_china; then
+                boot_mirror=http://mirror.nju.edu.cn/alpine/v$releasever
+            else
+                boot_mirror=http://cdn.alpinelinux.org/v$releasever
+            fi
+            # 最终系统是 alpine 时，软件源仍用用户指定镜像；镜像没有 alpine 源则回退默认源
             if [ "$distro" = alpine ]; then
                 mirror=http://$cn_mirror/alpine/v$releasever
                 if [ -n "$mirror_custom" ] &&
                     ! is_url_alive "$mirror/main/$basearch/APKINDEX.tar.gz"; then
-                    warn false "镜像 $cn_mirror 未收录 alpine 源，改用南京镜像"
-                    mirror=http://mirror.nju.edu.cn/alpine/v$releasever
+                    warn false "镜像 $cn_mirror 未收录 alpine 源，改用默认源"
+                    mirror=$boot_mirror
                 fi
             else
                 mirror=$boot_mirror
@@ -1722,7 +1764,7 @@ Continue?
                 initrd_mirror=archive.debian.org/debian
             fi
         else
-            if is_in_china; then
+            if is_use_mirror; then
                 # ftp.cn.debian.org 不在国内还严重丢包
                 # https://www.itdog.cn/ping/ftp.cn.debian.org
                 mirror=$cn_mirror/debian
@@ -1735,7 +1777,7 @@ Continue?
         fi
 
         # 云镜像和 firmware 下载源
-        if is_in_china; then
+        if is_use_mirror; then
             cdimage_mirror=https://$cn_mirror/debian-cdimage
             # 云镜像必须从 cdimage 下载
             # 传统安装的 firmware 是可选项，不在 setos 阶段拦截
@@ -1799,7 +1841,7 @@ Continue?
         else
             # 传统安装
             # 变量名不能叫 hostname，会覆盖用户 --hostname 参数
-            if is_in_china; then
+            if is_use_mirror; then
                 kali_hostname=$cn_mirror
             else
                 # http.kali.org (geoip 重定向) 到 kali.download (cf) 或最近的站点
@@ -1839,7 +1881,7 @@ Continue?
         if is_use_cloud_image; then
             # cloud image
             if [ -z "$img" ]; then
-                if is_in_china; then
+                if is_use_mirror; then
                     # 有的源没有 releases 镜像
                     # https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/releases/
                     #   https://unicom.mirrors.ustc.edu.cn/ubuntu-cloud-images/releases/
@@ -1895,7 +1937,7 @@ Continue?
             set_osvar img "$img"
         else
             # 传统安装
-            if is_in_china; then
+            if is_use_mirror; then
                 case "$basearch" in
                 "x86_64") mirror=https://$cn_mirror/ubuntu-releases/$releasever ;;
                 "aarch64") mirror=https://$cn_mirror/ubuntu-cdimage/releases/$releasever/release ;;
@@ -1927,7 +1969,7 @@ Continue?
 
     setos_arch() {
         if [ "$basearch" = "x86_64" ]; then
-            if is_in_china; then
+            if is_use_mirror; then
                 mirror=https://$cn_mirror/archlinux
             else
                 # https://archlinux.org/mirrorlist/all/   # 镜像源列表
@@ -1935,7 +1977,7 @@ Continue?
                 mirror=https://fastly.mirror.pkgbuild.com # cdn
             fi
         else
-            if is_in_china; then
+            if is_use_mirror; then
                 mirror=https://$cn_mirror/archlinuxarm
             else
                 # https 证书有问题
@@ -1961,7 +2003,7 @@ Continue?
     }
 
     setos_nixos() {
-        if is_in_china; then
+        if is_use_mirror; then
             mirror=https://$cn_mirror/nix-channels
         else
             # https://nixos.org/channels 没有 ipv6
@@ -1981,7 +2023,7 @@ Continue?
     }
 
     setos_gentoo() {
-        if is_in_china; then
+        if is_use_mirror; then
             mirror=https://$cn_mirror/gentoo
         else
             mirror=https://distfiles.gentoo.org # cdn77
@@ -2022,7 +2064,7 @@ Continue?
         # https://mirrors.tuna.tsinghua.edu.cn/opensuse/ports/aarch64/tumbleweed/appliances/
 
         if [ -z "$img" ]; then
-            if is_in_china; then
+            if is_use_mirror; then
                 mirror=https://$cn_mirror/opensuse
             else
                 mirror=https://downloadcontentcdn.opensuse.org
@@ -2237,7 +2279,7 @@ Continue with DD?
 
     setos_aosc() {
         if [ -z "$img" ]; then
-            if is_in_china; then
+            if is_use_mirror; then
                 mirror=https://$cn_mirror/anthon/aosc-os
             else
                 # 服务器在香港
@@ -2271,7 +2313,7 @@ Continue with DD?
         if is_use_cloud_image; then
             # ci
             if [ -z "$img" ]; then
-                if is_in_china; then
+                if is_use_mirror; then
                     case $distro in
                     centos) ci_mirror="https://$cn_mirror/centos-cloud/centos" ;;
                     almalinux) ci_mirror="https://$cn_mirror/almalinux/$releasever/cloud/$elarch/images" ;;
@@ -3501,6 +3543,30 @@ collect_netconf() {
         done
     fi
 
+    # 用户通过 --ip --gateway 指定
+    # 网卡沿用自动检测的，如果该协议没有检测到网卡，则使用另一协议的网卡
+    for v in 4 6; do
+        [ "$v" = 4 ] && other=6 || other=4
+        addr_var=custom_ipv${v}_addr
+        gateway_var=custom_ipv${v}_gateway
+        if [ -n "${!addr_var}" ]; then
+            mac_var=ipv${v}_mac
+            if [ -z "${!mac_var}" ]; then
+                other_mac_var=ipv${other}_mac
+                other_ethx_var=ipv${other}_ethx
+                if [ -z "${!other_mac_var}" ]; then
+                    error_and_exit "Can not find network card for ${!addr_var}"
+                fi
+                set_var ipv${v}_mac "${!other_mac_var}"
+                set_var ipv${v}_ethx "${!other_ethx_var}"
+            fi
+            set_var ipv${v}_addr "${!addr_var}"
+            set_var ipv${v}_gateway "${!gateway_var}"
+            # 旧 IP 的附加地址不再适用
+            set_var ipv${v}_extra_addrs ""
+        fi
+    done
+
     if ! is_found_ipv4_netconf && ! is_found_ipv6_netconf; then
         error_and_exit "Can not get IP info."
     fi
@@ -4049,8 +4115,8 @@ build_nextos_cmdline() {
         nextos_cmdline+=" mirror/http/hostname=${nextos_udeb_mirror%/*}"
         nextos_cmdline+=" mirror/http/directory=/${nextos_udeb_mirror##*/}"
         nextos_cmdline+=" base-installer/kernel/image=$nextos_kernel"
-        # security 源也使用国内镜像
-        if [ "$nextos_distro" = debian ] && is_in_china; then
+        # security 源也使用镜像
+        if [ "$nextos_distro" = debian ] && is_use_mirror; then
             nextos_cmdline+=" apt-setup/security_host=$cn_mirror"
         fi
         # elts 的 debian 不能用 security 源，否则安装过程会提示无法访问
@@ -4757,15 +4823,20 @@ get_ip_conf_cmd() {
     collect_netconf >&2
     is_in_china && is_in_china=true || is_in_china=false
 
+    # 用户通过 --ip 指定了 IP，或者使用了 --static，则强制使用静态 IP
+    # --static 使用的是 collect_netconf 获取到的当前系统的 IP
+    { [ -n "$custom_ipv4_addr" ] || [ "$static_ip" = 1 ]; } && force_static_ipv4=true || force_static_ipv4=false
+    { [ -n "$custom_ipv6_addr" ] || [ "$static_ip" = 1 ]; } && force_static_ipv6=true || force_static_ipv6=false
+
     sh=/initrd-network.sh
     if is_found_ipv4_netconf && is_found_ipv6_netconf && [ "$ipv4_mac" = "$ipv6_mac" ]; then
-        echo "'$sh' '$ipv4_mac' '$ipv4_addr' '$ipv4_gateway' '$ipv6_addr' '$ipv6_gateway' '$is_in_china' '$ipv6_extra_addrs' '$dns'"
+        echo "'$sh' '$ipv4_mac' '$ipv4_addr' '$ipv4_gateway' '$ipv6_addr' '$ipv6_gateway' '$is_in_china' '$ipv6_extra_addrs' '$dns' '$force_static_ipv4' '$force_static_ipv6'"
     else
         if is_found_ipv4_netconf; then
-            echo "'$sh' '$ipv4_mac' '$ipv4_addr' '$ipv4_gateway' '' '' '$is_in_china' '' '$dns'"
+            echo "'$sh' '$ipv4_mac' '$ipv4_addr' '$ipv4_gateway' '' '' '$is_in_china' '' '$dns' '$force_static_ipv4' 'false'"
         fi
         if is_found_ipv6_netconf; then
-            echo "'$sh' '$ipv6_mac' '' '' '$ipv6_addr' '$ipv6_gateway' '$is_in_china' '$ipv6_extra_addrs' '$dns'"
+            echo "'$sh' '$ipv6_mac' '' '' '$ipv6_addr' '$ipv6_gateway' '$is_in_china' '$ipv6_extra_addrs' '$dns' 'false' '$force_static_ipv6'"
         fi
     fi
 }
@@ -5461,6 +5532,17 @@ target-disk:
 EOF
 }
 
+# 自用：手动指定网络，适用于 Linux / Windows / DD
+# 单独一个函数，避免和上游的选项列表冲突
+get_long_opts_network() {
+    cat <<EOF
+ip:
+gateway:
+dns:
+static
+EOF
+}
+
 get_long_opts() {
     local distro=$1
 
@@ -5474,9 +5556,11 @@ get_long_opts() {
         case "$distro" in
         windows)
             get_long_opts_windows
+            get_long_opts_network
             ;;
         dd)
             get_long_opts_dd
+            get_long_opts_network
             ;;
         netboot.xyz | talos | reset)
             ;;
@@ -5485,10 +5569,12 @@ get_long_opts() {
             get_long_opts_linux
             get_long_opts_windows
             get_long_opts_dd
+            get_long_opts_network
             ;;
         *)
             # 特定 Linux
             get_long_opts_linux "$distro"
+            get_long_opts_network
             ;;
         esac
     } | tr '|' '\n' | del_empty_lines | sort -u)
@@ -5842,9 +5928,39 @@ EOF
             error_and_exit "Invalid $1 value: $2 (只支持镜像主机名，例如 mirrors.sjtug.sjtu.edu.cn)"
         cn_mirror=$mirror_host
         mirror_custom=1
-        # 指定镜像时不再按国内外分流，一律使用该镜像
-        force_cn=1
+        # 指定镜像时，选源不再按国内外分流，一律使用该镜像（见 is_use_mirror）
+        # 但不设置 force_cn，国内外的判断仍然自动识别
         shift 2
+        ;;
+    --ip)
+        if ! is_valid_ip_with_cidr "$2"; then
+            error_and_exit "Invalid $1 value: $2. Example: 192.168.1.2/24 or 2001:db8::2/64"
+        fi
+        if [[ "$2" = *:* ]]; then
+            [ -z "$custom_ipv6_addr" ] || error_and_exit "Only one IPv6 address can be set."
+            custom_ipv6_addr=$2
+        else
+            [ -z "$custom_ipv4_addr" ] || error_and_exit "Only one IPv4 address can be set."
+            custom_ipv4_addr=$2
+        fi
+        shift 2
+        ;;
+    --gateway)
+        if is_valid_ipv4 "$2"; then
+            [ -z "$custom_ipv4_gateway" ] || error_and_exit "Only one IPv4 gateway can be set."
+            custom_ipv4_gateway=$2
+        elif is_valid_ipv6 "$2"; then
+            [ -z "$custom_ipv6_gateway" ] || error_and_exit "Only one IPv6 gateway can be set."
+            custom_ipv6_gateway=$2
+        else
+            error_and_exit "Invalid $1 value: $2"
+        fi
+        shift 2
+        ;;
+    --static)
+        # 将当前系统的 IPv4/IPv6 配置为静态 IP
+        static_ip=1
+        shift
         ;;
     --add-driver)
         [ -n "$2" ] || error_and_exit "Need value for $1"
@@ -5942,6 +6058,18 @@ done
 
 # 检查必须的参数
 verify_os_args
+
+# --ip 和 --gateway 要成对出现
+for v in 4 6; do
+    addr_var=custom_ipv${v}_addr
+    gateway_var=custom_ipv${v}_gateway
+    if [ -n "${!addr_var}" ] && [ -z "${!gateway_var}" ]; then
+        error_and_exit "Need --gateway for IPv$v address: ${!addr_var}"
+    fi
+    if [ -z "${!addr_var}" ] && [ -n "${!gateway_var}" ]; then
+        error_and_exit "Need --ip for IPv$v gateway: ${!gateway_var}"
+    fi
+done
 
 # 用户名密码
 if ! { is_netboot_xyz || [ "$distro" = talos ]; }; then

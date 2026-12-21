@@ -191,7 +191,8 @@ bash reinstall.sh anolis      7|8|23
 - `--frpc-config PATH` Add frpc for intranet tunneling. Parameter can be local filepath or HTTP URL of the configuration file.
 - `--hostname HOSTNAME` Set the hostname
 - `--dns DNS` Set the DNS servers (comma or space separated), applied to both the installation environment and the final system
-- `--mirror HOST` Use the specified China mirror host (e.g. `mirrors.sjtug.sjtu.edu.cn`); when set, the China/non-China split is skipped. USTC is not supported for cloud image installation.
+- `--ip IP/CIDR` `--gateway GATEWAY` `--static` Set static IP manually, [formatted as follows](#--ip---gateway---dns)
+- `--mirror HOST` Use the specified mirror host (e.g. `mirrors.sjtug.sjtu.edu.cn`) both inside and outside China, [described as follows](#--mirror). USTC is not supported for cloud image installation.
 - `--no-cloud-kernel` Avoid using cloud kernel to prevent black or glitch screens on certain machines; applicable to Debian, Kali, Ubuntu, Alpine and openSUSE.
 - `--kexec` Enter the installation environment using kexec.
 - `--hold 1` Reboot only into install environment, without running installer, only for SSH connect to test network connection.
@@ -321,6 +322,7 @@ bash reinstall.sh alpine --hold 1
 - `--ssh-key KEY` Set up SSH login public key, [formatted as follows](#--ssh-key). When using public key, password is empty.
 - `--ssh-port PORT` Change SSH port
 - `--frpc-config PATH` Add frpc for intranet tunneling. Parameter can be local filepath or HTTP URL of the configuration file.
+- `--ip IP/CIDR` `--gateway GATEWAY` `--dns DNS` `--static` Set network manually, [formatted as follows](#--ip---gateway---dns)
 - `--kexec` Enter using kexec.
 
 ### Feature 4: Reboot to <img width="16" height="16" src="https://netboot.xyz/img/favicon.ico" /> netboot.xyz
@@ -615,6 +617,7 @@ bash reinstall.sh windows \
   - This parameter can be set multiple times to add different driver.
 - `--no-auto-drivers` Prevent the script automatically download drivers. You need to use `--add-driver` to add the missing drivers.
 - `--frpc-config PATH` Add frpc for intranet tunneling. Parameter can be local filepath or HTTP URL of the configuration file.
+- `--ip IP/CIDR` `--gateway GATEWAY` `--dns DNS` `--static` Set network manually, [formatted as follows](#--ip---gateway---dns)
 - `--kexec` Enter the installation environment using kexec.
 - `--hold 1` Reboot only into install environment, without running installer, only for SSH connect to test network connection.
 - `--hold 2` Allow SSH connections for modifying `boot.wim`, `install.wim` or other contents before rebooting into the official Windows installation program, with the disk mounted at `/os`.
@@ -735,6 +738,44 @@ bash reinstall.sh reset
 - `--ssh-key gitlab:your_username` or `--ssh-key gl:your_username`
 - `--ssh-key /path/to/public_key`
 - `--ssh-key C:\path\to\public_key`
+
+### --mirror
+
+`--mirror HOST` sets the mirror site for package repositories. Only the hostname is accepted, without scheme or path, e.g. `--mirror mirrors.sjtug.sjtu.edu.cn`. The directory layout of the mirror must match the common China mirror sites (`/debian`, `/ubuntu`, `/alpine`, etc.).
+
+| | Machine in China | Machine outside China |
+| --- | --- | --- |
+| Without `--mirror` | NJU mirror | Official repositories |
+| With `--mirror` | The specified mirror | The specified mirror |
+
+- Whether the machine is in China is detected automatically. `--mirror` does not change the detection result, so DNS, script download URL and other China-specific behaviors are not affected
+- The following do not follow `--mirror` and are still chosen by location: Alpine boot files, Debian 9-11 (ELTS) repositories, and helper files downloaded while the script runs, such as bootloaders
+- If the mirror has no Alpine repository, the script falls back to the default one. If it lacks the cloud image to be installed, the script exits with an error
+- USTC is not supported for cloud image installation
+
+### --ip --gateway --dns
+
+By default, the script automatically detects the IP and gateway of the current system, and chooses DHCP or static IP in the installation environment and the new system. You can set them manually in these cases:
+
+- The address or gateway provided by the provider's DHCP/SLAAC is wrong or unstable
+- The DNS provided by the provider's DHCP is hijacked or unusable
+- The network config of the current system is wrong, so the detected values are wrong
+
+Parameters:
+
+- `--ip IP/CIDR` Set IP and netmask, e.g. `--ip 192.168.1.2/24` or `--ip 2001:db8::2/64`. One IPv4 and one IPv6 can be set, each with a `--gateway` of the same protocol. Both the installation environment and the new system will use static IP
+- `--gateway GATEWAY` Set gateway, e.g. `--gateway 192.168.1.1` or `--gateway fe80::1`
+- `--static` Use the IPv4/IPv6 address and gateway of the current system as static IP, without filling in `--ip`. Useful when DHCP is unstable but the current IP is correct. Can be used with `--ip`, in which case `--ip` takes priority for that protocol
+- `--dns DNS` Set DNS. Can be used alone, in which case IP is still obtained by DHCP. Separate multiple servers with commas, e.g. `--dns 1.1.1.1,8.8.8.8`. The script first checks from the current system whether the DNS is reachable, and exits with an error if not
+
+```bash
+bash reinstall.sh debian 13 --ip 192.168.1.2/24 --gateway 192.168.1.1 --dns 1.1.1.1
+bash reinstall.sh debian 13 --static --dns 1.1.1.1,8.8.8.8
+```
+
+> [!WARNING]
+>
+> Wrong values will cause loss of connection. Make sure you can rescue via the provider's VNC console. It is recommended to verify network connectivity with `--hold 1` first.
 
 ## How to Use an Old Version
 

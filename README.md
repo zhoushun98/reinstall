@@ -191,7 +191,8 @@ bash reinstall.sh anolis      7|8|23
 - `--frpc-config PATH` 添加 frpc 内网穿透，参数填配置文件的本地路径或 HTTP 链接
 - `--hostname HOSTNAME` 设置主机名
 - `--dns DNS` 设置 DNS，逗号或空格分隔，同时应用于安装环境和最终系统
-- `--mirror HOST` 指定国内镜像站的主机名，如 `mirrors.sjtug.sjtu.edu.cn`，指定后不再区分国内外；云镜像安装不支持中科大
+- `--ip IP/CIDR` `--gateway GATEWAY` `--static` 手动指定静态 IP，[格式如下](#--ip---gateway---dns)
+- `--mirror HOST` 指定镜像站的主机名，如 `mirrors.sjtug.sjtu.edu.cn`，国内外都会使用该镜像，[说明如下](#--mirror)；云镜像安装不支持中科大
 - `--no-cloud-kernel` 不使用云内核，避免部分机器黑屏/花屏，适用于 Debian、Kali、Ubuntu、Alpine、openSUSE
 - `--kexec` 使用 kexec 进入安装环境
 - `--hold 1` 仅重启到安装环境，不运行安装，用于 SSH 登录验证网络连通性
@@ -321,6 +322,7 @@ bash reinstall.sh alpine --hold 1
 - `--ssh-key KEY` 设置 SSH 登录公钥，[格式如下](#--ssh-key)。当使用公钥时，密码为空
 - `--ssh-port PORT` 修改 SSH 端口
 - `--frpc-config PATH` 添加 frpc 内网穿透，参数填配置文件的本地路径或 HTTP 链接
+- `--ip IP/CIDR` `--gateway GATEWAY` `--dns DNS` `--static` 手动指定网络，[格式如下](#--ip---gateway---dns)
 - `--kexec` 使用 kexec 进入
 
 ### 功能 4: 重启到 <img width="16" height="16" src="https://netboot.xyz/img/favicon.ico" /> netboot.xyz
@@ -615,6 +617,7 @@ bash reinstall.sh windows \
   - 可多次设置该参数以添加不同的驱动
 - `--no-auto-drivers` 禁止脚本自动下载驱动，你需要用 `--add-driver` 补全驱动
 - `--frpc-config PATH` 添加 frpc 内网穿透，参数填配置文件的本地路径或 HTTP 链接
+- `--ip IP/CIDR` `--gateway GATEWAY` `--dns DNS` `--static` 手动指定网络，[格式如下](#--ip---gateway---dns)
 - `--kexec` 使用 kexec 进入安装环境
 - `--hold 1` 仅重启到安装环境，不运行安装，用于 SSH 登录验证网络连通性
 - `--hold 2` 用于在进入 Windows 官方安装程序之前，SSH 登录修改 `boot.wim`、`install.wim` 或者其它内容，硬盘挂载在 `/os`
@@ -735,6 +738,44 @@ bash reinstall.sh reset
 - `--ssh-key gitlab:your_username` 或 `--ssh-key gl:your_username`
 - `--ssh-key /path/to/public_key`
 - `--ssh-key C:\path\to\public_key`
+
+### --mirror
+
+`--mirror HOST` 指定软件源镜像站，只填主机名，不带协议和路径，例如 `--mirror mirrors.sjtug.sjtu.edu.cn`。镜像站的目录结构需要和国内常见镜像站一致（`/debian`、`/ubuntu`、`/alpine` 等）。
+
+| | 国内机器 | 国外机器 |
+| --- | --- | --- |
+| 不指定 `--mirror` | 南京大学镜像 | 官方源 |
+| 指定 `--mirror` | 指定的镜像 | 指定的镜像 |
+
+- 机器是否在国内由脚本自动识别，`--mirror` 不影响识别结果，DNS、脚本下载地址等其它区分国内外的行为不受影响
+- 以下内容不跟随 `--mirror`，仍按国内外自动选择：Alpine 的引导文件、Debian 9-11 (ELTS) 的源、脚本运行时下载的引导器等辅助文件
+- 镜像站没有 Alpine 源时会自动回退到默认源；没有要安装的云镜像时会报错退出
+- 云镜像安装不支持中科大
+
+### --ip --gateway --dns
+
+脚本默认会自动检测当前系统的 IP、网关，并在安装环境和新系统中自动选择 DHCP 或静态 IP。以下情况可以手动指定：
+
+- 商家的 DHCP/SLAAC 下发的地址或网关不正确，或者不稳定
+- 商家 DHCP 下发的 DNS 被劫持或不可用
+- 当前系统的网络配置不正确，自动检测到的值不对
+
+参数：
+
+- `--ip IP/CIDR` 指定 IP 和掩码，例如 `--ip 192.168.1.2/24` 或 `--ip 2001:db8::2/64`。IPv4 和 IPv6 各可指定一个，需搭配同协议的 `--gateway`。指定后安装环境和新系统都使用静态 IP
+- `--gateway GATEWAY` 指定网关，例如 `--gateway 192.168.1.1` 或 `--gateway fe80::1`
+- `--static` 把当前系统的 IPv4/IPv6 地址和网关直接配置成静态 IP，无需手动填写 `--ip`。适用于 DHCP 不稳定，但当前系统的 IP 是正确的情况。可与 `--ip` 同时使用，此时该协议以 `--ip` 为准
+- `--dns DNS` 指定 DNS，可单独使用，此时仍然使用 DHCP 获取 IP。多个 DNS 用逗号分隔，例如 `--dns 1.1.1.1,8.8.8.8`。脚本会先在当前系统检测 DNS 能否连接，不能连接则报错退出
+
+```bash
+bash reinstall.sh debian 13 --ip 192.168.1.2/24 --gateway 192.168.1.1 --dns 1.1.1.1
+bash reinstall.sh debian 13 --static --dns 1.1.1.1,8.8.8.8
+```
+
+> [!WARNING]
+>
+> 填错会导致失联，请先确认可通过商家后台 VNC 救砖。建议先用 `--hold 1` 验证网络连通性。
 
 ## 如何使用旧版本
 

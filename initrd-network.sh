@@ -14,6 +14,9 @@ ipv6_gateway=$5
 is_in_china=$6
 ipv6_extra_addrs=$7
 dns=$8
+# 用户使用 --ip 或 --static 时为 true
+force_static_ipv4=${9:-false}
+force_static_ipv6=${10:-false}
 
 DHCP_TIMEOUT=15
 DNS_FILE_TIMEOUT=5
@@ -574,6 +577,19 @@ fi
 if $dhcpv6_or_slaac && [ -n "$ipv6_addr" ] && [ -n "$ipv6_gateway" ] &&
     ! [ "$(echo "$ipv6_addr" | cut -d/ -f1)" = "$(get_first_ipv6_addr | cut -d/ -f1)" ]; then
     log "IPv6 address obtained from SLAAC/DHCPv6 is different from old system."
+    should_disable_accept_ra=true
+    should_disable_autoconf=true
+    flush_ipv6_config
+fi
+
+# 用户使用 --ip 或 --static，删除自动获取的配置，强制使用静态
+if $force_static_ipv4; then
+    log "Forcing static IPv4: $ipv4_addr"
+    should_disable_dhcpv4=true
+    flush_ipv4_config
+fi
+if $force_static_ipv6; then
+    log "Forcing static IPv6: $ipv6_addr"
     should_disable_accept_ra=true
     should_disable_autoconf=true
     flush_ipv6_config
